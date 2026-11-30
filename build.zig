@@ -14,6 +14,42 @@ pub fn build(b: *std.Build) !void {
         .cpu_features_sub = Target.featureSet(&.{ .avx, .avx2, .sse, .sse2, .mmx }),
     });
 
+    const x86_linux = b.resolveTargetQuery(.{
+        .cpu_arch = .x86,
+        .os_tag = .linux,
+        .abi = .gnu,
+    });
+
+    //const x64_freestanding = b.resolveTargetQuery(.{
+    //    .cpu_arch = .x86_64,
+    //    .os_tag = .freestanding,
+    //    .abi = .none,
+    //});
+
+    const bootstrap = b.addExecutable(.{
+        .name = "bootstrap.elf",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/bootstrap.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+    });
+    bootstrap.pie = true;
+    bootstrap.entry = .{ .symbol_name = "entry" };
+    bootstrap.setLinkerScript(b.path("src/bootstrap.ld"));
+    b.installArtifact(bootstrap);
+
+    const bootstrap_test_loader = b.addExecutable(.{
+        .name = "bootstrap_loader",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/bootstrap_loader.zig"),
+            .target = x86_linux,
+            .optimize = optimize,
+        }),
+    });
+    bootstrap_test_loader.use_llvm = true;
+    b.installArtifact(bootstrap_test_loader);
+
     const kernel = b.addExecutable(.{
         .name = "kernel.elf",
         .root_module = b.createModule(.{
@@ -23,6 +59,7 @@ pub fn build(b: *std.Build) !void {
             .code_model = .kernel,
         }),
     });
+    kernel.root_module.addAssemblyFile(b.path("src/start.s"));
     kernel.use_llvm = true;
     kernel.setLinkerScript(b.path("src/linker.ld"));
     b.installArtifact(kernel);

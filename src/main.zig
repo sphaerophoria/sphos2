@@ -56,7 +56,7 @@ export var multiboot: MultibootHeader align(4) linksection(".multiboot") = .{
     .checksum = ~@as(u32, (MB_HEADER_MAGIC + FLAGS)) + 1,
 };
 
-var stack_bytes: [16 * 1024]u8 align(16) linksection(".bss") = undefined;
+export var stack_bytes: [16 * 1024]u8 align(16) linksection(".bss") = undefined;
 
 fn outb(port: u16, val: u8) void {
     // FIXME: Might want to force immediate port if port <= 255
@@ -82,31 +82,33 @@ fn inb(port: u16) u8 {
 // We specify that this function is "naked" to let the compiler know
 // not to generate a standard function prologue and epilogue, since
 // we don't have a stack yet.
-export fn _start() linksection(".early_text") callconv(.naked) noreturn {
-    const stack_ptr: u32 = @intFromPtr(stack_bytes[stack_bytes.len..].ptr);
-    const phys_stack_ptr = stack_ptr - (1 << 31);
-    @setRuntimeSafety(false);
-    // We use inline assembly to set up the stack before jumping to
-    // our kernel entry point.
-    asm volatile (
-        \\ movl %[stack_top:P], %%esp
-        \\ movl %%esp, %%ebp
-        \\ call %[kmain:P]
-        :
-        // The stack grows downwards on x86, so we need to point ESP register
-        // to one element past the end of `stack_bytes`.
-        //
-        // Finally, we pass the whole expression as an input operand with the
-        // "immediate" constraint to force the compiler to encode this as an
-        // absolute address. This prevents the compiler from doing unnecessary
-        // extra steps to compute the address at runtime (especially in Debug mode),
-        // which could possibly clobber registers that are specified by multiboot
-        // to hold special values (e.g. EAX).
-        : [stack_top] "X" (@as([*]u8, @ptrFromInt(phys_stack_ptr))),
-          // We let the compiler handle the reference to kmain by passing it as an input operand as well.
-          [kmain] "X" (&early_kmain),
-    );
-}
+//export fn _start() linksection(".early_text") callconv(.naked) noreturn {
+//    const stack_ptr: u32 = @intFromPtr(stack_bytes[stack_bytes.len..].ptr);
+//    const phys_stack_ptr = stack_ptr - (1 << 31);
+//    @setRuntimeSafety(false);
+//    // We use inline assembly to set up the stack before jumping to
+//    // our kernel entry point.
+//    asm volatile (
+//        \\ movl %[stack_top:P], %%esp
+//        \\ movl %%esp, %%ebp
+//        \\ push %ebx
+//        \\ push %eax
+//        \\ call %[kmain:P]
+//        :
+//        // The stack grows downwards on x86, so we need to point ESP register
+//        // to one element past the end of `stack_bytes`.
+//        //
+//        // Finally, we pass the whole expression as an input operand with the
+//        // "immediate" constraint to force the compiler to encode this as an
+//        // absolute address. This prevents the compiler from doing unnecessary
+//        // extra steps to compute the address at runtime (especially in Debug mode),
+//        // which could possibly clobber registers that are specified by multiboot
+//        // to hold special values (e.g. EAX).
+//        : [stack_top] "X" (@as([*]u8, @ptrFromInt(phys_stack_ptr))),
+//          // We let the compiler handle the reference to kmain by passing it as an input operand as well.
+//          [kmain] "X" (&early_kmain),
+//    );
+//}
 
 const serial_port = 0x3F8;
 fn initSerial() void {
@@ -245,7 +247,7 @@ fn enablePaging(addr: u32) linksection(".early_text") void {
 //Flags = 0x0
 
 
-noinline fn early_kmain() linksection(".early_text") callconv(.c) noreturn {
+pub export fn early_kmain(multiboot_magic: u32, multiboot_ptr: u32) linksection(".early_text") callconv(.c) noreturn {
     // FIXME: This should only be done for the kernel and should map high ->
     // low, but that's for later
     const alternate_ptr: [*]PDE = @ptrFromInt(@as(u32, @intFromPtr(&page_directory)) - (1 << 31));
@@ -272,11 +274,81 @@ noinline fn early_kmain() linksection(".early_text") callconv(.c) noreturn {
 
     enablePaging(@intFromPtr(alternate_ptr));
 
-    kmain();
+    kmain(multiboot_magic, multiboot_ptr + (1 << 31));
 }
 
+const MBI = extern struct {
+    base: u32,
+
+    fn mods(self: MBI) struct { count: u32, addr: u32} {
+        const count: *u32 = @ptrFromInt(self.base + 20);
+        const addr: *u32 = @ptrFromInt(self.base + 24);
+        return .{
+            .addr = addr.* + (1 << 31),
+            .count = count.*,
+        };
+    }
+
+//        +-------------------+
+//0       | flags             |    (required)
+//        +-------------------+
+//4       | mem_lower         |    (present if flags[0] is set)
+//8       | mem_upper         |    (present if flags[0] is set)
+//        +-------------------+
+//12      | boot_device       |    (present if flags[1] is set)
+//        +-------------------+
+//16      | cmdline           |    (present if flags[2] is set)
+//        +-------------------+
+//20      | mods_count        |    (present if flags[3] is set)
+//24      | mods_addr         |    (present if flags[3] is set)
+//        +-------------------+
+//28 - 40 | syms              |    (present if flags[4] or
+//        |                   |                flags[5] is set)
+//        +-------------------+
+//44      | mmap_length       |    (present if flags[6] is set)
+//48      | mmap_addr         |    (present if flags[6] is set)
+//        +-------------------+
+//52      | drives_length     |    (present if flags[7] is set)
+//56      | drives_addr       |    (present if flags[7] is set)
+//        +-------------------+
+//60      | config_table      |    (present if flags[8] is set)
+//        +-------------------+
+//64      | boot_loader_name  |    (present if flags[9] is set)
+//        +-------------------+
+//68      | apm_table         |    (present if flags[10] is set)
+//        +-------------------+
+//72      | vbe_control_info  |    (present if flags[11] is set)
+//76      | vbe_mode_info     |
+//80      | vbe_mode          |
+//82      | vbe_interface_seg |
+//84      | vbe_interface_off |
+//86      | vbe_interface_len |
+//        +-------------------+
+//88      | framebuffer_addr  |    (present if flags[12] is set)
+//96      | framebuffer_pitch |
+//100     | framebuffer_width |
+//104     | framebuffer_height|
+//108     | framebuffer_bpp   |
+//109     | framebuffer_type  |
+//110-115 | color_info        |
+//        +-------------------+
+};
+
+const ModInfo = extern struct {
+    mod_start: u32,
+    mod_end: u32,
+    @"string": u32,
+    reserved: u32,
+
+    fn data(self: ModInfo) []u8 {
+        const len = self.mod_end - self.mod_start;
+        const ptr: [*]u8 = @ptrFromInt(self.mod_start);
+        return ptr[0..len];
+    }
+};
+
 // We use noinline to make sure it don't get inlined by compiler
-noinline fn kmain() callconv(.c) noreturn {
+noinline fn kmain(multiboot_magic: u32,multiboot_ptr: u32) callconv(.c) noreturn {
     // Initialize our VGA driver
     //console.init();
     //// Printing string
@@ -316,7 +388,22 @@ noinline fn kmain() callconv(.c) noreturn {
 
     initSerial();
 
-    print("hello\n", .{});
+    const multiboot_info: MBI = .{ .base = multiboot_ptr };
+
+    const mods = multiboot_info.mods();
+    for (0..mods.count) |i| {
+        const mod: *ModInfo = @ptrFromInt(multiboot_info.mods().addr + 16 * i);
+        const data = mod.data();
+
+        // TODO: check there's only 1
+        // TODO: Sanity check elf magic
+        // TODO: Check flags to make sure mods is actually valid you idiot
+        print("mod data {x}\n", .{data[0..10]});
+        const entry: *fn () callconv(.c) void  = @ptrFromInt(@as(usize, @intFromPtr(data.ptr)) + 0x1000);
+        entry();
+    }
+    print("hello {x} {any}\n", .{multiboot_magic, multiboot_info.mods()});
+    //print("hello {x} {d}\n", .{multiboot_magic, multiboot_info.total_size});
     //for (&page_directory) |entry| {
     //    print("0x{x} -> {any}\n", .{@as(u32, @bitCast(entry)), entry.large});
     //}
