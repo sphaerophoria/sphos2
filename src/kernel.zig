@@ -14,6 +14,25 @@ var page_directory: page_table.PageDirectory = .{};
 
 export var mb_header: multiboot.Header align(4) linksection(".multiboot") = .init();
 
+// https://wiki.osdev.org/Kernel_Multitasking
+// Multiprocess plan
+// * Create process table
+// * Add syscall to map new memory
+// * Create syscall to spawn process with virtual memory from current process
+// * Switch to new PDE
+//   * Reminder that page tables never get mapped into virtual memory except through recursive mappings
+// * Copy current relevant mappings somewhere
+//   * With enough mappings maybe we can stack overflow, what do we do then? On 64 bit we can surely find somewhere to put this shit
+// * Clear all existing userspace mappings
+// * Copy them back
+// * Drop to ring3
+//
+// Process switching
+// * Go back and back up relevant registers and flags to other process stack before switching
+// * For backup if we mark the task switch fn as extern c, we only have to
+//   backup registers that are meant to survive the given function call
+//
+
 const GdtEntry = packed struct(u64) {
     limit: u16,
     base: u24,
