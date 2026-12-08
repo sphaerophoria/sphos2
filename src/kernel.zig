@@ -8,11 +8,17 @@ const idt = @import("kernel/idt.zig");
 const print = serial.print;
 const MBI = multiboot.MBI;
 const ModInfo = multiboot.ModInfo;
+const processes = @import("kernel/processes.zig");
+const BuddyAlloc = @import("BuddyAlloc.zig");
 
 const PDE = page_table.PageDirectoryEntry;
-var page_directory: page_table.PageDirectory = .{};
 
 export var mb_header: multiboot.Header align(4) linksection(".multiboot") = .init();
+
+// Mapping virtual memory for userspace app
+//  * Handling individual page allocation
+// Drop to ring 3
+// Enabled interrupts for syscalls
 
 // https://wiki.osdev.org/Kernel_Multitasking
 // Multiprocess plan
@@ -151,7 +157,7 @@ const UsermapAlloc = struct {
     fn allocPageAligned(self: *UsermapAlloc, size: u32, writable: bool) !u32 {
         const len = std.mem.alignForward(u32, size, phys_alloc.page_size);
         self.cursor -= len;
-        try page_directory.mapRange(self.cursor, self.cursor + len, .{ .write = writable, .user = true });
+        try page_table.page_directory.mapRange(self.cursor, self.cursor + len, .{ .write = writable, .user = true });
         return self.cursor;
     }
 };
@@ -160,19 +166,26 @@ const UsermapAlloc = struct {
 //   * Must be PIE
 //   * Must have entry at 0x1000
 //   * Must never return
-fn loadModule(alloc: *UsermapAlloc, mod: *multiboot.ModInfo) !u32 {
+fn loadModule(alloc: BuddyAlloc, mod: *multiboot.ModInfo) !u32 {
     const src = mod.data();
 
-    const dest_base = try alloc.allocPageAligned(@intCast(src.len), true);
+    print("Got module of size {d}\n",. {src.len});
+    const dest_base = try alloc.alloc(@intCast(src.len));
+    try page_table.page_directory.mapRange(dest_base, dest_base + src.len, .{ .write = true, .user = true });
     const dest: [*]u8 = @ptrFromInt(dest_base);
     @memcpy(dest[0..src.len], src);
+    // address of test_exe in bootstrap.elf + offset of code segmeent in test_exe
+    serial.print("in kernel {any}\n", .{src[0x427dc4..][0..10]});
+    serial.print("in kernel {*} {any}\n", .{dest + 0x427dc4 + 0x38890, dest[0x427dc4 + 0x38890..][0..10]});
+
 
     return dest_base + 0x1000;
 }
 
-fn mapUserStack(alloc: *UsermapAlloc) !u32 {
+fn mapUserStack(alloc: BuddyAlloc) !u32 {
     const stack_size = 8 * 1024 * 1024;
-    const stack_base = try alloc.allocPageAligned(stack_size, true);
+    const stack_base = try alloc.alloc(stack_size);
+    try page_table.page_directory.mapRange(stack_base, stack_base + stack_size, .{ .write = true, .user = true });
     const stack_top = stack_base + stack_size;
 
     // Leave some 0s so a stray return segfaults
@@ -216,7 +229,7 @@ fn enablePaging(addr: u32) linksection(".early_text") void {
 
 pub export fn early_kmain(multiboot_magic: u32, multiboot_ptr: u32) linksection(".early_text") callconv(.c) noreturn {
     const phys_to_virt = page_table.physToVirtOffset();
-    const alternate_ptr: [*]PDE = @ptrFromInt(@as(u32, @intFromPtr(&page_directory.entries)) - phys_to_virt);
+    const alternate_ptr: [*]PDE = @ptrFromInt(@as(u32, @intFromPtr(&page_table.page_directory.entries)) - phys_to_virt);
 
     // Big pages, rw, kernel only, higher half of all ram
     for (alternate_ptr[0..1024], 0..) |*entry, i| {
@@ -250,7 +263,7 @@ pub export fn early_kmain(multiboot_magic: u32, multiboot_ptr: u32) linksection(
 
 fn prepareMemory(multiboot_info: MBI) !MBI.Mods {
     const phys_to_virt = page_table.physToVirtOffset();
-    page_directory.setupRecursive();
+    page_table.page_directory.setupRecursive();
 
     const ram = try multiboot.memExtent(multiboot_info);
     std.debug.assert(ram.end <= phys_to_virt);
@@ -292,17 +305,17 @@ fn prepareMemory(multiboot_info: MBI) !MBI.Mods {
     var cursor: u32 = 0;
     for (required.items) |extent| {
         if (extent.start > cursor) {
-            page_directory.unmap4M(cursor + phys_to_virt, extent.start + phys_to_virt);
+            page_table.page_directory.unmap4M(cursor + phys_to_virt, extent.start + phys_to_virt);
         }
         cursor = @max(cursor, extent.end);
     }
 
     if (cursor < ram.end) {
-        page_directory.unmap4M(cursor + phys_to_virt, ram.end + phys_to_virt);
+        page_table.page_directory.unmap4M(cursor + phys_to_virt, ram.end + phys_to_virt);
     }
 
     // No more physical memory mappings
-    page_directory.unmap4M(0, ram.end);
+    page_table.page_directory.unmap4M(0, ram.end);
 
     return mods;
 }
@@ -341,6 +354,9 @@ noinline fn kmain(multiboot_magic: u32, multiboot_ptr: u32) callconv(.c) noretur
 
     serial.init();
 
+    // Hack probably should do something smarter than this :)
+    processes.process_table[0].us_vm_alloc.initPinned();
+
     print("multiboot magic {x}\n", .{multiboot_magic});
 
     const multiboot_info: MBI = .{ .base = multiboot_ptr + page_table.physToVirtOffset() };
@@ -353,13 +369,11 @@ noinline fn kmain(multiboot_magic: u32, multiboot_ptr: u32) callconv(.c) noretur
         while (true) asm volatile ("hlt");
     }
 
-    var va = UsermapAlloc.init();
-
     const mod: *ModInfo = @ptrFromInt(mods.addr);
-    const entry_point = loadModule(&va, mod) catch halt();
+    const entry_point = loadModule(processes.process_table[0].us_vm_alloc.asAlloc(), mod) catch halt();
 
-    const user_esp = mapUserStack(&va) catch halt();
-    print("dropping to userspace at {x}\n", .{entry_point});
+    const user_esp = mapUserStack(processes.process_table[0].us_vm_alloc.asAlloc()) catch halt();
+    print("dropping to userspace at {x} {x}\n", .{entry_point, user_esp});
     dropToRing3(entry_point, user_esp);
 
     // dropToRing3 never actually returns, but isn't typed noreturn.
