@@ -1,25 +1,21 @@
 const std = @import("std");
-
-const Syscall = enum(u32) {
-    write = 0,
-};
-
-fn syscall(num: Syscall, arg0: u32, arg1: u32) u32 {
-    return asm volatile ("int $0x80"
-        : [ret] "={eax}" (-> u32)
-        : [num] "{eax}" (@intFromEnum(num)),
-          [arg0] "{ebx}" (arg0),
-          [arg1] "{ecx}" (arg1)
-        : .{ .ecx = true, .edx = true, .memory = true });
-}
+const api = @import("kernel/api.zig");
 
 fn print(comptime fmt: []const u8, args: anytype) void {
     var buf: [4096]u8 = undefined;
     const to_write = std.fmt.bufPrint(&buf, fmt, args) catch &buf;
-    _ = syscall(.write, @intFromPtr(to_write.ptr), to_write.len);
+    _ = api.write(to_write);
 }
 
 pub export fn entry() linksection(".entry") callconv(.c) noreturn {
-    print("hello from bootstrap exectuable\n", .{});
+    main() catch |e| {
+        print("{t}\n", .{e});
+    };
     while (true) {}
+}
+
+fn main() !void {
+    print("hello from bootstrap exectuable\n", .{});
+    const meminfo = try api.getMeminfo();
+    print("Meminfo {any}\n", .{meminfo});
 }

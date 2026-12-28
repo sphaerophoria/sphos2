@@ -1,6 +1,8 @@
 const std = @import("std");
 const phys_alloc = @import("phys_alloc.zig");
 
+pub const page_size_log2 = 12;
+
 pub const PageDirectoryEntry = packed union(u32) {
     large: Large,
     small: Small,
