@@ -239,6 +239,18 @@ fn prepareMemory(multiboot_info: MBI) !MBI.Mods {
 
     const bump_extent = phys_alloc.init(ram);
 
+    blk: {
+        var it = multiboot.mmapIter(multiboot_info) orelse break :blk;
+        while (it.next()) |entry| {
+            if (entry.type != multiboot.MmapEntry.AVAILABLE) continue;
+            const start = std.math.clamp(entry.addr, @as(u64, ram.start), @as(u64, ram.end));
+            const end = std.math.clamp(entry.addr + entry.len, @as(u64, ram.start), @as(u64, ram.end));
+            if (end > start) {
+                phys_alloc.markAvailable(.{ .start = @intCast(start), .end = @intCast(end) });
+            }
+        }
+    }
+
     var required_buf: [16]multiboot.Extent = undefined;
     var required: sphtud.util.RuntimeBoundedArray(multiboot.Extent) = .fromBuf(&required_buf);
 

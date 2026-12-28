@@ -126,14 +126,33 @@ pub const ModInfo = extern struct {
     }
 };
 
-const MmapEntry = extern struct {
+pub const MmapEntry = extern struct {
     size: u32,
     addr: u64,
     len: u64,
     type: u32,
 
-    const AVAILABLE = 1;
+    pub const AVAILABLE = 1;
 };
+
+pub const MmapIter = struct {
+    base: u32,
+    len: u32,
+    off: u32 = 0,
+
+    pub fn next(self: *MmapIter) ?MmapEntry {
+        if (self.off >= self.len) return null;
+        const entry: *MmapEntry = @ptrFromInt(self.base + self.off);
+        self.off += entry.size + 4;
+        return entry.*;
+    }
+};
+
+pub fn mmapIter(mbi: MBI) ?MmapIter {
+    if (!mbi.hasFlag(6)) return null;
+    const mmap = mbi.mmap();
+    return .{ .base = mmap.addr + page_table.physToVirtOffset(), .len = mmap.len };
+}
 
 pub fn memExtentFromMmap(mbi: MBI) ?Extent {
     if (!mbi.hasFlag(6)) return null;
