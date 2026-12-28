@@ -138,13 +138,14 @@ const UsermapAlloc = struct {
 };
 
 // Bootstrap module rules
-//   * Must be PIE
-//   * Must have entry at 0x1000
+//   * Will be loaded at 0x1000
+//   * Will be executed at 0x2000
 //   * Must never return
-fn loadModule(alloc: *UsermapAlloc, mod: *multiboot.ModInfo) !u32 {
+fn loadModule(mod: *multiboot.ModInfo) !u32 {
     const src = mod.data();
 
-    const dest_base = try alloc.allocPageAligned(@intCast(src.len), true);
+    const dest_base = 0x1000;
+    try page_directory.mapRange(dest_base, dest_base + src.len, .{ .write = true, .user = true });
     const dest: [*]u8 = @ptrFromInt(dest_base);
     @memcpy(dest[0..src.len], src);
 
@@ -337,7 +338,7 @@ noinline fn kmain(multiboot_magic: u32, multiboot_ptr: u32) callconv(.c) noretur
     var va = UsermapAlloc.init();
 
     const mod: *ModInfo = @ptrFromInt(mods.addr);
-    const entry_point = loadModule(&va, mod) catch halt();
+    const entry_point = loadModule(mod) catch halt();
 
     const user_esp = mapUserStack(&va) catch halt();
     print("dropping to userspace at {x}\n", .{entry_point});

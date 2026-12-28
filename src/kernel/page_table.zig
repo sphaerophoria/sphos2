@@ -91,8 +91,10 @@ pub const PageDirectory = struct {
         reloadCr3();
     }
 
-    pub fn mapRange(self: *PageDirectory, virt_start: u32, virt_end: u32, flags: PageFlags) !void {
+    pub fn mapRange(self: *PageDirectory, virt_start: u32, virt_end_unaligned: u32, flags: PageFlags) !void {
         std.debug.assert(virt_start % page_size == 0);
+
+        const virt_end = (virt_end_unaligned + page_size - 1) / page_size * page_size;
         std.debug.assert(virt_end % page_size == 0);
 
         var virt = virt_start;

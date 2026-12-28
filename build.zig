@@ -39,10 +39,23 @@ pub fn build(b: *std.Build) !void {
             .optimize = optimize,
         }),
     });
-    bootstrap.pie = true;
     bootstrap.entry = .{ .symbol_name = "entry" };
     bootstrap.setLinkerScript(b.path("src/bootstrap/bootstrap.ld"));
     b.installArtifact(bootstrap);
+
+    const bootstrap_validator = b.addExecutable(.{
+        .name = "bootstrap_validator",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/bootstrap/validator.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+        }),
+    });
+    b.installArtifact(bootstrap_validator);
+
+    const bs_validator_run = b.addRunArtifact(bootstrap_validator);
+    bs_validator_run.addFileArg(bootstrap.getEmittedBin());
+    b.getInstallStep().dependOn(&bs_validator_run.step);
 
     const bootstrap_test_loader = b.addExecutable(.{
         .name = "bootstrap_loader",
