@@ -1,5 +1,6 @@
 const std = @import("std");
 const sphtud = @import("sphtud");
+const BuddyAlloc = @import("BuddyAlloc.zig");
 const page_table = @import("page_table.zig");
 
 pub var process_table: ProcessTable = undefined;
@@ -13,6 +14,10 @@ const ProcessTable = struct {
     pub fn initPinned(self: *ProcessTable) void {
         self.processes = self.processes_buf.makePool();
         self.processes.available.markAllocated(0);
+    }
+
+    pub fn create(self: *ProcessTable) !*Process {
+        return (try self.processes.acquire()).val;
     }
 
     pub fn get(self: *ProcessTable, pid: u32) *Process {

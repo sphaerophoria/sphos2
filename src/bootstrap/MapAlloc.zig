@@ -8,6 +8,7 @@ page_size_log2: u5,
 const MapAlloc = @This();
 
 pub fn init(meminfo: *api.Meminfo) MapAlloc {
+    // FIXME: claude impled and I don't like it
     const num_regions = blk: for (meminfo.mapped_regions, 0..) |r, i| {
         if (r[0] == r[1]) break :blk i;
     } else meminfo.mapped_regions.len;

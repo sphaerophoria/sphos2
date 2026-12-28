@@ -1,5 +1,6 @@
 const std = @import("std");
 const phys_alloc = @import("phys_alloc.zig");
+const serial = @import("serial.zig");
 
 pub const page_size_log2 = 12;
 
@@ -46,9 +47,19 @@ pub const PageDirectoryEntry = packed union(u32) {
 };
 
 extern var PHYS_TO_VIRT: u8;
+extern var _kernel_start_virt: u8;
+extern var _kernel_end_virt: u8;
 
 pub inline fn physToVirtOffset() u32 {
     return @intFromPtr(&PHYS_TO_VIRT);
+}
+
+pub inline fn kernelStartVirt() u32 {
+    return @intFromPtr(&_kernel_start_virt);
+}
+
+pub inline fn kernelEndVirt() u32 {
+    return @intFromPtr(&_kernel_end_virt);
 }
 
 pub const PageTableEntry = packed struct(u32) {
@@ -79,6 +90,19 @@ pub const PageDirectory = struct {
 
     const chunk_size = 4 * 1024 * 1024;
 
+    pub fn initFrom(self: *PageDirectory, other: *PageDirectory) void {
+        std.debug.assert(physToVirtOffset() % chunk_size == 0);
+
+        const first_entry = kernelStartVirt() / chunk_size;
+        const last_entry = std.mem.alignForward(u32, kernelEndVirt(), chunk_size) / chunk_size;
+
+        @memset(&self.entries, .not_present);
+
+        for (first_entry..last_entry) |i| {
+            self.entries[i] = other.entries[i];
+        }
+    }
+
     pub fn unmap4M(self: *PageDirectory, virt_start: u32, virt_end: u32) void {
         const aligned_start = std.mem.alignForward(u32, virt_start, chunk_size);
         const aligned_end = std.mem.alignBackward(u32, virt_end, chunk_size);
@@ -101,12 +125,14 @@ pub const PageDirectory = struct {
 
         var virt = virt_start;
         while (virt < virt_end) : (virt += page_size) {
+            serial.print("{d} {d}\n", .{virt, virt_end});
             const phys = try phys_alloc.allocPage();
             try self.mapPage(virt, phys, flags);
 
             const page: *[page_size]u8 = @ptrFromInt(virt);
             @memset(page, 0);
         }
+        serial.print("all done\n", .{});
     }
 
     pub fn mapPage(self: *PageDirectory, virt: u32, phys: u32, flags: PageFlags) !void {

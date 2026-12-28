@@ -6,11 +6,12 @@ const api = @import("api.zig");
 
 pub export fn isr() callconv(.naked) void {
     asm volatile (
+        \\push %edx
         \\push %ecx
         \\push %ebx
         \\push %eax
         \\call dispatch
-        \\add $12, %esp
+        \\add $16, %esp
         \\iret
     );
 }
@@ -32,6 +33,7 @@ fn dispatchInner(num: u32, arg0: u32, arg1: u32, arg2: u32) api.Errno!u31 {
             return std.math.cast(u31, arg1) orelse return error.InvalidArg;
         },
         .map_many => {
+            serial.print("in map many\n", .{});
             const ranges_unsafe = PtrArg.init(arg0);
             const num_ranges = arg1;
 
@@ -49,18 +51,24 @@ fn dispatchInner(num: u32, arg0: u32, arg1: u32, arg2: u32) api.Errno!u31 {
 
             // FIXME: errdefer free all ranges from page table
 
+            serial.print("looping ranges\n", .{});
+
             for (0..num_ranges) |i| {
+                serial.print("looping ranges {d}\n", .{i});
                 // FIXME: We need to pre-check that all ranges are page aligned
                 const start = ranges[i][0];
                 const end = ranges[i][1];
                 // FIXME: Round up end to page size
                 try mp.append(.{ .start = start, .end = end });
+                serial.print("mapping\n", .{});
                 process.page_directory.mapRange(start, end, .{ .user = true, .write = true }) catch |e| {
                     serial.print("ruh roh\n", .{});
                     return e;
                 };
+                serial.print("Mapped range {x} {x}\n", .{start, end});
             }
 
+            serial.print("bye bye\n", .{});
             return 0;
         },
         .get_meminfo => {
@@ -88,6 +96,22 @@ fn dispatchInner(num: u32, arg0: u32, arg1: u32, arg2: u32) api.Errno!u31 {
             }
 
             return 0;
+        },
+        .spawn_process => {
+            //serial.print("Time to spawn :)\n", .{});
+
+            // FIXME: Consider making get failable
+            //const current_process = processes.process_table.get(current_pid);
+            //const new_process = try processes.process_table.create();
+
+            //new_process.page_directory.initFrom(&current_process.page_directory);
+            // Allocate new process stuff
+            //   * Kernel stack
+            //   * page directory
+            // Create a new virtual memory space
+            //   * Copy kernel mappings
+            // Take virtual memory mappings and apply them to new virtual memory space
+            return error.Unimplemented;
         },
     }
 }

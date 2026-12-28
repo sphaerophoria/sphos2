@@ -9,10 +9,35 @@ const print = serial.print;
 const MBI = multiboot.MBI;
 const ModInfo = multiboot.ModInfo;
 const processes = @import("kernel/processes.zig");
+const BuddyAlloc = @import("kernel/BuddyAlloc.zig");
 
 const PDE = page_table.PageDirectoryEntry;
 
 export var mb_header: multiboot.Header align(4) linksection(".multiboot") = .init();
+
+// Mapping virtual memory for userspace app
+//  * Handling individual page allocation
+// Drop to ring 3
+// Enabled interrupts for syscalls
+
+// https://wiki.osdev.org/Kernel_Multitasking
+// Multiprocess plan
+// * Create process table
+// * Add syscall to map new memory
+// * Create syscall to spawn process with virtual memory from current process
+// * Switch to new PDE
+//   * Reminder that page tables never get mapped into virtual memory except through recursive mappings
+// * Copy current relevant mappings somewhere
+//   * With enough mappings maybe we can stack overflow, what do we do then? On 64 bit we can surely find somewhere to put this shit
+// * Clear all existing userspace mappings
+// * Copy them back
+// * Drop to ring3
+//
+// Process switching
+// * Go back and back up relevant registers and flags to other process stack before switching
+// * For backup if we mark the task switch fn as extern c, we only have to
+//   backup registers that are meant to survive the given function call
+//
 
 const GdtEntry = packed struct(u64) {
     limit: u16,
@@ -133,6 +158,7 @@ const LoadedModule = struct {
 fn loadModule(p: *processes.Process, mod: *multiboot.ModInfo) !LoadedModule {
     const src = mod.data();
 
+    serial.print("Loading module\n", .{});
     const dest_base = 0x1000;
     const range = processes.VirtualRegion.init(dest_base, dest_base + src.len);
     try p.mapRange(range, .{ .write = true, .user = true });
