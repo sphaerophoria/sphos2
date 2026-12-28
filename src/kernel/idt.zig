@@ -1,4 +1,5 @@
 const io = @import("../io.zig");
+const serial = @import("serial.zig");
 const syscall = @import("syscall.zig");
 
 const GateType = enum(u4) {
@@ -36,9 +37,24 @@ fn makeEntry(offset: u32, selector: u16, dpl: u2) IdtEntry {
     };
 }
 
+pub export fn page_fault_isr() callconv(.naked) void {
+    asm volatile (
+        \\call page_fault
+    );
+}
+
+pub export fn page_fault() callconv(.c) void {
+    serial.print("page fault time\n", .{});
+    while (true) {
+        asm volatile ("hlt" );
+    }
+
+}
+
 pub fn init(kernel_code_selector: u16) void {
     // Syscall interrupt only for now
     idt[0x80] = makeEntry(@intFromPtr(&syscall.isr), kernel_code_selector, 3);
+    idt[0x0e] = makeEntry(@intFromPtr(&page_fault_isr), kernel_code_selector, 3);
 
     const idtr: packed struct(u64) {
         size: u16,
