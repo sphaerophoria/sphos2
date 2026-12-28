@@ -3,6 +3,7 @@ const std = @import("std");
 pub const Syscall = enum(u32) {
     write = 0,
     get_meminfo = 1,
+    map_many = 2,
 };
 
 pub const Meminfo = extern struct {
@@ -42,6 +43,13 @@ pub fn errnoFromNum(err: i32) Errno {
 
 pub fn write(buf: []const u8) void {
     _ = syscall2(.write, @intFromPtr(buf.ptr), buf.len);
+}
+
+pub fn mapMany(ranges: [][2]u32) Errno!void {
+    const res: i32 = @bitCast(syscall2(.map_many, @intFromPtr(ranges.ptr), @intCast(ranges.len)));
+    if (res < 0) {
+        return errnoFromNum(res);
+    }
 }
 
 pub fn getMeminfo() Errno!Meminfo {

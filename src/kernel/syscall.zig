@@ -31,6 +31,38 @@ fn dispatchInner(num: u32, arg0: u32, arg1: u32, arg2: u32) api.Errno!u31 {
             serial.writeAll(ptr[0..arg1]);
             return std.math.cast(u31, arg1) orelse return error.InvalidArg;
         },
+        .map_many => {
+            const ranges_unsafe = PtrArg.init(arg0);
+            const num_ranges = arg1;
+
+            const process = processes.process_table.get(current_pid);
+            const mp = &process.mapped_segments;
+            const segments = mp.items();
+
+            const ranges = ranges_unsafe.toSlice([2]u32, segments, num_ranges) orelse {
+                serial.print("Invalid ranges\n", .{});
+                return error.InvalidArg;
+            };
+
+            const initial_len = segments.len;
+            errdefer mp.shrink(initial_len);
+
+            // FIXME: errdefer free all ranges from page table
+
+            for (0..num_ranges) |i| {
+                // FIXME: We need to pre-check that all ranges are page aligned
+                const start = ranges[i][0];
+                const end = ranges[i][1];
+                // FIXME: Round up end to page size
+                try mp.append(.{ .start = start, .end = end });
+                process.page_directory.mapRange(start, end, .{ .user = true, .write = true }) catch |e| {
+                    serial.print("ruh roh\n", .{});
+                    return e;
+                };
+            }
+
+            return 0;
+        },
         .get_meminfo => {
             const meminfo_unsafe = PtrArg.init(arg0);
 
@@ -70,6 +102,13 @@ const PtrArg = struct {
     fn toPtr(self: PtrArg, comptime T: type, segments: []processes.VirtualRegion) ?*T {
         if (!ptrIsMapped(segments, self.val, @sizeOf(T))) return null;
         return @ptrFromInt(self.val);
+    }
+
+    fn toSlice(self: PtrArg, comptime T: type, segments: []processes.VirtualRegion, size: usize) ?[]T {
+        if (size > std.math.maxInt(usize) / @sizeOf(T)) return null;
+        if (!ptrIsMapped(segments, self.val, @sizeOf(T) * size)) return null;
+        const p: [*]T =  @ptrFromInt(self.val);
+        return p[0..size];
     }
 };
 
