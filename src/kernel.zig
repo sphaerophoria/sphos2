@@ -175,53 +175,53 @@ fn dropToRing3(entry_point: u32, user_esp: u32) void {
         : .{ .ax = true, .memory = true });
 }
 
-fn enablePaging(addr: u32) linksection(".early_text") void {
-    asm volatile (
-        \\mov %cr4, %ecx
-        \\or $0x00000010, %ecx
-        \\mov %ecx, %cr4
-        \\mov %[val], %cr3
-        \\movl %cr0, %ecx
-        \\orl $0x80010000, %ecx
-        \\movl %ecx, %cr0
-        :
-        : [val] "r" (addr),
-        : .{ .ecx = true });
-}
+//fn enablePaging(addr: u32) linksection(".early_text") void {
+//    asm volatile (
+//        \\mov %cr4, %ecx
+//        \\or $0x00000010, %ecx
+//        \\mov %ecx, %cr4
+//        \\mov %[val], %cr3
+//        \\movl %cr0, %ecx
+//        \\orl $0x80010000, %ecx
+//        \\movl %ecx, %cr0
+//        :
+//        : [val] "r" (addr),
+//        : .{ .ecx = true });
+//}
 
-pub export fn early_kmain(multiboot_magic: u32, multiboot_ptr: u32) linksection(".early_text") callconv(.c) noreturn {
-    const phys_to_virt = page_table.physToVirtOffset();
-    // Initial memory space will eventually turn into the bootstrap process a.k.a. PID 0
-    const alternate_ptr: [*]PDE = @ptrFromInt(@as(u32, @intFromPtr(&processes.process_table.processes_buf.items[0].page_directory.entries)) - phys_to_virt);
-
-    // Big pages, rw, kernel only, higher half of all ram
-    for (alternate_ptr[0..1024], 0..) |*entry, i| {
-        entry.* = .{
-            .large = .{
-                .rsvd = 0,
-                .avl = 0,
-                .p = 1,
-                .rw = 1,
-                .us = 0,
-                .pwt = 0,
-                .pcd = 0,
-                .a = 0,
-                .d = 0,
-                .ps = 1,
-                .g = 0,
-                .pat = 0,
-                // FIXME: Surely this should leverage phys_to_virt in some way
-                .addr_low = @intCast(i % 512),
-                .addr_high = 0,
-            },
-        };
-    }
-
-    enablePaging(@intFromPtr(alternate_ptr));
-    rebaseStack();
-
-    kmain(multiboot_magic, multiboot_ptr);
-}
+//pub export fn early_kmain(multiboot_magic: u32, multiboot_ptr: u32) linksection(".early_text") callconv(.c) noreturn {
+//    const phys_to_virt = page_table.physToVirtOffset();
+//    // Initial memory space will eventually turn into the bootstrap process a.k.a. PID 0
+//    const alternate_ptr: [*]PDE = @ptrFromInt(@as(u32, @intFromPtr(&processes.process_table.processes_buf.items[0].page_directory.entries)) - phys_to_virt);
+//
+//    // Big pages, rw, kernel only, higher half of all ram
+//    for (alternate_ptr[0..1024], 0..) |*entry, i| {
+//        entry.* = .{
+//            .large = .{
+//                .rsvd = 0,
+//                .avl = 0,
+//                .p = 1,
+//                .rw = 1,
+//                .us = 0,
+//                .pwt = 0,
+//                .pcd = 0,
+//                .a = 0,
+//                .d = 0,
+//                .ps = 1,
+//                .g = 0,
+//                .pat = 0,
+//                // FIXME: Surely this should leverage phys_to_virt in some way
+//                .addr_low = @intCast(i % 512),
+//                .addr_high = 0,
+//            },
+//        };
+//    }
+//
+//    enablePaging(@intFromPtr(alternate_ptr));
+//    rebaseStack();
+//
+//    kmain(multiboot_magic, multiboot_ptr);
+//}
 
 
 fn prepareMemory(multiboot_info: MBI, pd: *page_table.PageDirectory) !MBI.Mods {
@@ -307,53 +307,55 @@ const Kernel = struct {
 var kernel: Kernel = undefined;
 
 // We use noinline to make sure it don't get inlined by compiler
-noinline fn kmain(multiboot_magic: u32, multiboot_ptr: u32) callconv(.c) noreturn {
+pub export fn kmain(multiboot_magic: u32, multiboot_ptr: u32) callconv(.c) noreturn {
+    _ = multiboot_magic;
+    _ = multiboot_ptr;
     //0x0000    Null Descriptor              Base = 0           Limit = 0           Access = 0x00    Flags = 0x0
     //0x0008    Kernel Mode Code Segment     Base = 0           Limit = 0xFFFFF     Access = 0x9A    Flags = 0xC
     //0x0010    Kernel Mode Data Segment     Base = 0           Limit = 0xFFFFF     Access = 0x92    Flags = 0xC
     //0x0018    Task State Segment           Base = &tss        Limit = sizeof(Tss)-1  Access = 0x89 Flags = 0x0
     //0x0020    User Mode Code Segment       Base = 0           Limit = 0xFFFFF     Access = 0xFA    Flags = 0xC
     //0x0028    User Mode Data Segment       Base = 0           Limit = 0xFFFFF     Access = 0xF2    Flags = 0xC
-    kernel.gdt = .{
-        .init(.{ .base = 0, .limit = 0, .access = 0, .flags = 0 }),
-        .init(.{ .base = 0, .limit = 0xfffff, .access = 0x9a, .flags = 0xc }),
-        .init(.{ .base = 0, .limit = 0xfffff, .access = 0x92, .flags = 0xc }),
-        .init(.{ .base = @intFromPtr(&kernel.tss), .limit = @sizeOf(Tss) - 1, .access = 0x89, .flags = 0x0 }),
-        .init(.{ .base = 0, .limit = 0xfffff, .access = 0xfa, .flags = 0xc }),
-        .init(.{ .base = 0, .limit = 0xfffff, .access = 0xf2, .flags = 0xc }),
-    };
-    loadGdt(&kernel.gdt);
-    loadTss(@intFromPtr(&stack_top_virt));
-    idt.init(Selector.kernel_code);
-    idt.enableInterrupts();
-    processes.process_table.initPinned();
+    //kernel.gdt = .{
+    //    .init(.{ .base = 0, .limit = 0, .access = 0, .flags = 0 }),
+    //    .init(.{ .base = 0, .limit = 0xfffff, .access = 0x9a, .flags = 0xc }),
+    //    .init(.{ .base = 0, .limit = 0xfffff, .access = 0x92, .flags = 0xc }),
+    //    .init(.{ .base = @intFromPtr(&kernel.tss), .limit = @sizeOf(Tss) - 1, .access = 0x89, .flags = 0x0 }),
+    //    .init(.{ .base = 0, .limit = 0xfffff, .access = 0xfa, .flags = 0xc }),
+    //    .init(.{ .base = 0, .limit = 0xfffff, .access = 0xf2, .flags = 0xc }),
+    //};
+    //loadGdt(&kernel.gdt);
+    //loadTss(@intFromPtr(&stack_top_virt));
+    //idt.init(Selector.kernel_code);
+    //idt.enableInterrupts();
+    //processes.process_table.initPinned();
 
     serial.init();
 
-    print("multiboot magic {x}\n", .{multiboot_magic});
+    print("hello from 64 bit zig :)\n", .{});
 
-    const multiboot_info: MBI = .{ .base = multiboot_ptr + page_table.physToVirtOffset() };
+    //const multiboot_info: MBI = .{ .base = multiboot_ptr + page_table.physToVirtOffset() };
 
-    const p0 = processes.process_table.get(0);
-    const pd = &p0.page_directory;
-    const mods = prepareMemory(multiboot_info, pd) catch {
-        halt();
-    };
+    //const p0 = processes.process_table.get(0);
+    //const pd = &p0.page_directory;
+    //const mods = prepareMemory(multiboot_info, pd) catch {
+    //    halt();
+    //};
 
-    if (mods.count != 1) {
-        print("expected exactly 1 boot module, got {d}\n", .{mods.count});
-        while (true) asm volatile ("hlt");
-    }
+    //if (mods.count != 1) {
+    //    print("expected exactly 1 boot module, got {d}\n", .{mods.count});
+    //    while (true) asm volatile ("hlt");
+    //}
 
-    const mod: *ModInfo = @ptrFromInt(mods.addr);
+    //const mod: *ModInfo = @ptrFromInt(mods.addr);
 
-    const loaded = loadModule(p0, mod) catch halt();
-    const user_esp = mapUserStack(p0, loaded.end) catch halt();
+    //const loaded = loadModule(p0, mod) catch halt();
+    //const user_esp = mapUserStack(p0, loaded.end) catch halt();
 
-    print("dropping to userspace at {x}\n", .{loaded.entry});
-    dropToRing3(loaded.entry, user_esp);
+    //print("dropping to userspace at {x}\n", .{loaded.entry});
+    //dropToRing3(loaded.entry, user_esp);
 
-    // dropToRing3 never actually returns, but isn't typed noreturn.
+    //// dropToRing3 never actually returns, but isn't typed noreturn.
     halt();
 }
 

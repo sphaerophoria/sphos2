@@ -30,7 +30,7 @@ pub fn errnoToNum(err: Errno) i32 {
     }
 }
 
-pub fn errnoFromNum(err: i32) Errno {
+pub fn errnoFromNum(err: isize) Errno {
     return switch (err) {
         -1 => Errno.InvalidArg,
         -2 => Errno.InvalidSyscall,
@@ -46,7 +46,7 @@ pub fn write(buf: []const u8) void {
 }
 
 pub fn mapMany(ranges: [][2]u32) Errno!void {
-    const res: i32 = @bitCast(syscall2(.map_many, @intFromPtr(ranges.ptr), @intCast(ranges.len)));
+    const res: isize = @bitCast(syscall2(.map_many, @intFromPtr(ranges.ptr), @intCast(ranges.len)));
     if (res < 0) {
         return errnoFromNum(res);
     }
@@ -59,20 +59,20 @@ pub fn getMeminfo() Errno!Meminfo {
     return ret;
 }
 
-fn syscall1(num: Syscall, arg0: u32) i32 {
+fn syscall1(num: Syscall, arg0: usize) isize {
     return asm volatile ("int $0x80"
-        : [ret] "={eax}" (-> i32)
-        : [num] "{eax}" (@intFromEnum(num)),
-          [arg0] "{ebx}" (arg0),
-        : .{ .eax = true, .ebx = true, .ecx = true, .memory = true });
+        : [ret] "={rax}" (-> isize)
+        : [num] "{rax}" (@intFromEnum(num)),
+          [arg0] "{rbx}" (arg0),
+        : .{ .rax = true, .rbx = true, .rcx = true, .memory = true });
 }
 
-fn syscall2(num: Syscall, arg0: u32, arg1: u32) i32 {
+fn syscall2(num: Syscall, arg0: usize, arg1: usize) isize {
     return asm volatile ("int $0x80"
-        : [ret] "={eax}" (-> i32)
-        : [num] "{eax}" (@intFromEnum(num)),
-          [arg0] "{ebx}" (arg0),
-          [arg1] "{ecx}" (arg1)
-        : .{ .eax = true, .ebx = true, .ecx = true, .memory = true });
+        : [ret] "={rax}" (-> isize)
+        : [num] "{rax}" (@intFromEnum(num)),
+          [arg0] "{rbx}" (arg0),
+          [arg1] "{rcx}" (arg1)
+        : .{ .rax = true, .rbx = true, .rcx = true, .memory = true });
 }
 
