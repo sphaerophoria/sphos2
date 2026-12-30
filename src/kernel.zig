@@ -9,37 +9,12 @@ const print = serial.print;
 const MBI = multiboot.MBI;
 const ModInfo = multiboot.ModInfo;
 const processes = @import("kernel/processes.zig");
+const gdt = @import("kernel/gdt.zig");
 
 const PDE = page_table.PageDirectoryEntry;
 
 export var mb_header: multiboot.Header align(4) linksection(".multiboot") = .init();
 
-const GdtEntry = packed struct(u64) {
-    limit: u16,
-    base: u24,
-    access_byte: u8,
-    limit2: u4,
-    flags: u4,
-    base2: u8,
-
-    const Init = struct {
-        limit: u20,
-        base: u32,
-        access: u8,
-        flags: u4,
-    };
-
-    fn init(args: Init) GdtEntry {
-        return .{
-            .limit = @truncate(args.limit),
-            .limit2 = @truncate(args.limit >> 16),
-            .base = @truncate(args.base),
-            .base2 = @truncate(args.base >> 24),
-            .access_byte = args.access,
-            .flags = args.flags,
-        };
-    }
-};
 
 const Tss = extern struct {
     link: u32 = 0,
@@ -89,14 +64,14 @@ fn loadTss(stack_top: u32) void {
     );
 }
 
-fn loadGdt(table: []GdtEntry) void {
+fn loadGdt(table: []gdt.Entry) void {
     const gdtr: packed struct(u64) {
         size: u16,
         ptr: u32,
         pad: u16,
     } = .{
         .ptr = @intFromPtr(table.ptr),
-        .size = @intCast(table.len * @sizeOf(GdtEntry) - 1),
+        .size = @intCast(table.len * @sizeOf(gdt.Entry) - 1),
         .pad = 0x00,
     };
 
@@ -300,7 +275,7 @@ fn startsBefore(_: void, a: multiboot.Extent, b: multiboot.Extent) bool {
 }
 
 const Kernel = struct {
-    gdt: [6]GdtEntry = undefined,
+    gdt: [6]gdt.Entry = undefined,
     tss: Tss = .{},
 };
 
@@ -308,14 +283,7 @@ var kernel: Kernel = undefined;
 
 // We use noinline to make sure it don't get inlined by compiler
 pub export fn kmain(multiboot_magic: u32, multiboot_ptr: u32) callconv(.c) noreturn {
-    _ = multiboot_magic;
-    _ = multiboot_ptr;
-    //0x0000    Null Descriptor              Base = 0           Limit = 0           Access = 0x00    Flags = 0x0
-    //0x0008    Kernel Mode Code Segment     Base = 0           Limit = 0xFFFFF     Access = 0x9A    Flags = 0xC
-    //0x0010    Kernel Mode Data Segment     Base = 0           Limit = 0xFFFFF     Access = 0x92    Flags = 0xC
-    //0x0018    Task State Segment           Base = &tss        Limit = sizeof(Tss)-1  Access = 0x89 Flags = 0x0
-    //0x0020    User Mode Code Segment       Base = 0           Limit = 0xFFFFF     Access = 0xFA    Flags = 0xC
-    //0x0028    User Mode Data Segment       Base = 0           Limit = 0xFFFFF     Access = 0xF2    Flags = 0xC
+    //NOTE: We thought we may be able to get away with loading this in asm, and this one we could. HOWEVER we may need to reprogram this later anyways, so maybe we just do it here too fuck it i dunno
     //kernel.gdt = .{
     //    .init(.{ .base = 0, .limit = 0, .access = 0, .flags = 0 }),
     //    .init(.{ .base = 0, .limit = 0xfffff, .access = 0x9a, .flags = 0xc }),
@@ -332,7 +300,10 @@ pub export fn kmain(multiboot_magic: u32, multiboot_ptr: u32) callconv(.c) noret
 
     serial.init();
 
-    print("hello from 64 bit zig :)\n", .{});
+    const multiboot_info: [*]u32 = @ptrFromInt(multiboot_ptr);
+    print("hello from 64 bit zig (0x{x}, 0x{x}):)\n", .{multiboot_magic, multiboot_ptr});
+    print("flags 0b{b}\n", .{@as(u1, @truncate(multiboot_info[0] >> 9))});
+    print("bl name {s}\n", .{@as([*]u8, @ptrFromInt(multiboot_ptr))[64..68]});
 
     //const multiboot_info: MBI = .{ .base = multiboot_ptr + page_table.physToVirtOffset() };
 

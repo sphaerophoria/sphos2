@@ -42,6 +42,21 @@ pub fn build(b: *std.Build) !void {
     //bootstrap.entry = .{ .symbol_name = "entry" };
     //bootstrap.setLinkerScript(b.path("src/bootstrap/bootstrap.ld"));
     //b.installArtifact(bootstrap);
+    //
+
+    const asm_constant_gen = b.addExecutable(.{
+        .name = "gen_start_contstants",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/kernel/asm_constant_gen.zig"),
+            .optimize = .Debug,
+            .target = b.graph.host,
+        }),
+    });
+
+    const run_asm_constant_gen = b.addRunArtifact(asm_constant_gen);
+    const constants = run_asm_constant_gen.captureStdOut(.{
+        .basename = "constants.s",
+    });
 
     const bootstrap_validator = b.addExecutable(.{
         .name = "bootstrap_validator",
@@ -81,6 +96,7 @@ pub fn build(b: *std.Build) !void {
     kernel.root_module.addImport("sphtud", sphtud);
     kernel.root_module.addAssemblyFile(b.path("src/kernel/start.s"));
     kernel.use_llvm = true;
+    kernel.root_module.addIncludePath(constants.dirname());
     kernel.setLinkerScript(b.path("src/kernel/linker.ld"));
     b.installArtifact(kernel);
 
