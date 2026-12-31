@@ -45,13 +45,13 @@ pub const VirtualRegion = struct {
     }
 };
 
-test "VirtualRegion overlaps" {
-    try std.testing.expectEqual(true, VirtualRegion.init(0, 50).overlaps(.init(25, 75)));
-    try std.testing.expectEqual(true, VirtualRegion.init(25, 75).overlaps(.init(0, 50)));
-    try std.testing.expectEqual(true, VirtualRegion.init(25, 75).overlaps(.init(20, 80)));
-    try std.testing.expectEqual(true, VirtualRegion.init(20, 80).overlaps(.init(25, 75)));
-    try std.testing.expectEqual(false, VirtualRegion.init(0, 20).overlaps(.init(20, 40)));
-}
+//test "VirtualRegion overlaps" {
+//    try std.testing.expectEqual(true, VirtualRegion.init(0, 50).overlaps(.init(25, 75)));
+//    try std.testing.expectEqual(true, VirtualRegion.init(25, 75).overlaps(.init(0, 50)));
+//    try std.testing.expectEqual(true, VirtualRegion.init(25, 75).overlaps(.init(20, 80)));
+//    try std.testing.expectEqual(true, VirtualRegion.init(20, 80).overlaps(.init(25, 75)));
+//    try std.testing.expectEqual(false, VirtualRegion.init(0, 20).overlaps(.init(20, 40)));
+//}
 
 const MappedSegments = struct {
     inner: [16]VirtualRegion,

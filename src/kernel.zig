@@ -281,6 +281,47 @@ const Kernel = struct {
 
 var kernel: Kernel = undefined;
 
+// 4 layers of lookup
+//
+// Code says access 0x12345
+//
+// Physical page allocator -- Always want 4k chunks
+//
+// [                   ] 512G * 512 === some big ass number
+// [  x                ] 1G * 512 == 512G
+// [x|x|x|x|x|x|x|x|x| ] 512M * 512 == 1G
+// [ | | | | | | | | |x] 4k * 512 == 2M
+// [x|x|x|x|x|x|x|x|x|x] 4k * 512 == 2M
+// [x|x|x|x|x|x|x|x|x|x] 4k * 512 == 2M
+// [x|x|x|x|x|x|x|x|x|x] 4k * 512 == 2M
+// [x|x|x|x|x|x|x|x|x|x] 4k * 512 == 2M
+// [x|x|x|x|x|x|x|x|x|x] 4k * 512 == 2M
+// [x|x|x|x|x|x|x|x|x|x] 4k * 512 == 2M
+// [x|x|x|x|x|x|x|x|x|x] 4k * 512 == 2M
+// [x|x|x|x|x|x|x|x|x|x] 4k * 512 == 2M
+// [x|x|x|x|x|x|x|x|x|x] 4k * 512 == 2M
+// [x|x|x|x|x|x|x|x|x|x] 4k * 512 == 2M
+// [x|x|x|x|x|x|x|x|x| ] 4k * 512 == 2M
+//
+// Map 1G at address 1G - 4096
+// Map [0x1234, 0x5678]
+//   - Find boundaries
+//
+//
+
+
+// var pt = PageTable.init(); // One per process
+//
+// var mapper = pt.mapRange(range);
+// errdefer mapper.releaseIntermediate();
+//
+// while (try mapper.next()) |action| switch (action) {
+//   .feed_physical_page => |req| { // give me one 4k physical page
+//      mapper.feed(phys_alloc.getPage());
+//   },
+// }
+//
+
 // We use noinline to make sure it don't get inlined by compiler
 pub export fn kmain(multiboot_magic: u32, multiboot_ptr: u32) callconv(.c) noreturn {
     //NOTE: We thought we may be able to get away with loading this in asm, and this one we could. HOWEVER we may need to reprogram this later anyways, so maybe we just do it here too fuck it i dunno
